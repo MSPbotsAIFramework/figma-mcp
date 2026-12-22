@@ -131,11 +131,12 @@ class FigmaClient:
         path: str,
         params: dict[str, Any] | None = None,
         body: Any = None,
+        extra_headers: dict[str, str] | None = None,
     ) -> tuple[Any, httpx.Response]:
         http = self._http or _get_shared_http_client()
         url = f"{base_url.rstrip('/')}/{path.lstrip('/')}"
         query = {k: _param_value(v) for k, v in (params or {}).items() if v is not None}
-        headers = self._headers()
+        headers = {**(extra_headers or {}), **self._headers()}
         started = time.monotonic()
         attempt = 0
         while True:
@@ -210,3 +211,18 @@ def _error_message(resp: httpx.Response, path: str) -> str:
         if message:
             return f"{fallback}: {str(message)[:500]}"
     return fallback
+
+
+class GeneratedClient:
+    """Adapter for spec-generated tools: returns only the body; spec paths already carry /v1 or /v2."""
+
+    def __init__(self, client: "FigmaClient") -> None:
+        self._client = client
+
+    async def request(self, method: str, path: str, *, params=None, json_body=None, headers=None, **_unused: Any) -> Any:
+        if not path.startswith("/"):
+            raise FigmaError(400, "Invalid path")
+        data, _ = await self._client.request(
+            method, "https://api.figma.com", path, params=params, body=json_body, extra_headers=headers
+        )
+        return data
