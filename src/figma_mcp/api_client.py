@@ -105,6 +105,8 @@ class FigmaError(Exception):
 
     def to_envelope(self) -> str:
         code, retryable = classify_status(self.status_code)
+        if self.outcome == "unknown":
+            return error_envelope("upstream_error", f"{self.message} The change may have been carried out; check first.", False)
         return error_envelope(code, self.message, retryable)
 
 
@@ -130,10 +132,10 @@ class FigmaClient:
         return (await self.request("GET", base_url, path, params=params))[0]
 
     async def post(self, base_url: str, path: str, body: Any = None) -> Any:
-        return (await self.request("POST", base_url, path, body=body))[0]
+        return (await self.request("POST", base_url, path, body=body, json_only=True))[0]
 
     async def delete(self, base_url: str, path: str) -> Any:
-        return (await self.request("DELETE", base_url, path))[0]
+        return (await self.request("DELETE", base_url, path, json_only=True))[0]
 
     async def request(
         self,
@@ -144,9 +146,11 @@ class FigmaClient:
         body: Any = None,
         extra_headers: dict[str, str] | None = None,
         strict_write: bool = False,
+        json_only: bool = False,
     ) -> tuple[Any, httpx.Response]:
         # strict_write: the call changes data. It is sent once, redirects and empty answers are not taken as
         # success, and the error says whether the change may have run.
+        # json_only: a write whose 200 body is not JSON is reported as outcome unknown (implied by strict_write).
         http = self._http or _get_shared_http_client()
         url = f"{base_url.rstrip('/')}/{path.lstrip('/')}"
         query = {k: _param_value(v) for k, v in (params or {}).items() if v is not None}
@@ -202,6 +206,8 @@ class FigmaClient:
             try:
                 return resp.json(), resp
             except ValueError:
+                if strict_write or json_only:
+                    raise FigmaError(resp.status_code, f"Figma answered {method} {path} with something that is not JSON (HTTP {resp.status_code}).", "unknown")
                 return {"raw_response": resp.text[:2000]}, resp
 
 
