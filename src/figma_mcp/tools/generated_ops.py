@@ -1672,3 +1672,107 @@ OPS = [{'name': 'figma_get_file_full',
                       'aspect ratio with maxwidth.'}],
   'body': None,
   'oid': 'getOEmbed'}]
+
+
+# ---------------------------------------------------------------------------------------------------------
+# Curation (hand-written; re-apply after regenerating the table above).
+# Plain reads are the only registered class (SERVED in generated.py). Operations that return secrets, personal
+# data, account-wide logs or free-form text are restricted_read; they stay here, unregistered.
+# ---------------------------------------------------------------------------------------------------------
+import re as _re
+
+_RESTRICTED = frozenset(("figma_get_comments",))  # free-form comment text
+UNTESTED = True  # no live Figma account has called any of these yet
+
+# Keys never returned, at any depth. Matched against the key folded to snake_case (generated.fold), so camelCase,
+# hyphenated and spaced spellings are covered. Cost centres, currency and tax rates stay.
+DROP_PATTERN = (
+    r"cost(?!_?cent(er|re))|price|pricing|margin|revenue|budget|msrp|markup"
+    r"|(hourly|bill|billing|labor|labour|unit|contract|cost|price)_?rates?(_|$)"
+    r"|custom_?(field|attribute|propert)|plugin_?data"
+    r"|(^|_)(url|uri)s?(_|$)|urls?$|uris?$|external_?links?|(^|_)links?(_|$)|href|published_?id|report_?access"
+    r"|token|secret|passw|pass_?code|api_?key|access_?key|private_?key|license_?key|credential"
+    r"|request_?body|automation_?params|uri_?params|(^|_)(command|script|trace|logs?)s?(_|$)|connection_?string"
+    r"|e_?mail|phone|mobile|user_?name|(^|_)login(_|$)"
+)
+_DROP = _re.compile(DROP_PATTERN, _re.IGNORECASE)
+
+# Parameters that would return or steer withheld values.
+_WITHHELD_PARAMS = frozenset(("plugin_data",))
+# Lists the API returns whole: limit/offset are applied here. Value = the key holding the rows, or None to find it.
+LOCAL_PAGED = {
+    "figma_get_team_folders": None, "figma_get_folder_folders": None, "figma_get_folder_files": None,
+    "figma_get_file_components": None, "figma_get_file_component_sets": None, "figma_get_file_styles": None,
+    "figma_get_dev_resources": None, "figma_get_image_fills": "images",
+}
+_PAGE_SIZE_DESC = "Number of items per page. Default 30. Maximum 50; read the next page with the cursor from the answer."
+_LIMIT = {"py": "limit", "wire": "limit", "loc": "query", "req": False, "type": "integer", "item": None, "enum": None, "csv": False,
+          "local": True, "desc": "Number of items to return. Default 50. Maximum 50."}
+_OFFSET = {"py": "offset", "wire": "offset", "loc": "query", "req": False, "type": "integer", "item": None, "enum": None, "csv": False,
+           "local": True, "desc": "Number of items to skip, to read the next page (use next_offset from the answer)."}
+_PARAM_DESC = {
+    "file_key": "File key, taken from the file URL (figma.com/file/<key>/...) or from a folder listing.",
+    "ids": "Comma-separated node IDs, for example 1:2,1:3.",
+    "node_ids": "Comma-separated node IDs to return dev resources for.",
+    "depth": "How many levels of the node tree to return (1 = pages only). Lower it to keep the answer small.",
+    "version": "Version ID of the file; leave empty for the current version.",
+    "team_id": "Team ID.", "folder_id": "Folder (project) ID.", "comment_id": "Comment ID.",
+    "group_by": "How to group the analytics rows.",
+    "cursor": "Cursor from the previous answer (next_cursor) to read the next page.",
+    "after": "Cursor from the previous answer (next_cursor) to read the next page.",
+    "before": "Cursor from the previous answer to read the previous page.",
+    "start_date": "First day of the period, YYYY-MM-DD.", "end_date": "Last day of the period, YYYY-MM-DD.",
+}
+_SUMMARY = {
+    "figma_get_file_full": "Get a Figma file as a node tree (full JSON). Large: pass ids or a low depth to keep it small.",
+    "figma_get_file_nodes_full": "Get chosen nodes of a Figma file (with their subtrees).",
+    "figma_get_images": "Render nodes of a Figma file as images and return temporary image links.",
+    "figma_get_image_fills": "List the image fills used in a Figma file.",
+    "figma_get_file_meta_full": "Get a Figma file's metadata (name, folder, editor type, last touched).",
+    "figma_get_team": "Get a team.",
+    "figma_get_team_folders": "List the folders (projects) of a team.",
+    "figma_get_folder_folders": "List the sub-folders of a folder.",
+    "figma_get_folder_files": "List the files of a folder.",
+    "figma_get_folder_meta": "Get a folder's metadata.",
+    "figma_get_file_versions": "List the version history of a file.",
+    "figma_get_comment_reactions": "List the reactions on a comment.",
+    "figma_get_team_components": "List the published components of a team library.",
+    "figma_get_file_components": "List the published components of a file.",
+    "figma_get_component": "Get a published component by key.",
+    "figma_get_team_component_sets": "List the published component sets of a team library.",
+    "figma_get_file_component_sets": "List the published component sets of a file.",
+    "figma_get_component_set": "Get a published component set by key.",
+    "figma_get_team_styles": "List the published styles of a team library.",
+    "figma_get_file_styles": "List the published styles of a file.",
+    "figma_get_style": "Get a published style by key.",
+    "figma_get_dev_resources": "List the Dev Mode resources attached to nodes of a file.",
+    "figma_get_oembed": "Get oEmbed data for a Figma file or prototype URL.",
+}
+
+
+def _curate() -> None:
+    for op in OPS:
+        if op["name"] in _RESTRICTED and op["cls"] == "read":
+            op["cls"] = "restricted_read"
+        if op["cls"] != "read":
+            continue
+        n = op["name"]
+        s = " ".join((op["summary"] or "").replace("<br>", " ").split())
+        if n in _SUMMARY:
+            s = _SUMMARY[n]
+        elif n.startswith("figma_get_library_analytics"):
+            s = "Library analytics for a file: " + n.removeprefix("figma_get_library_analytics_").replace("_", " ") + "."
+        op["summary"] = s
+        op["params"] = [p for p in op["params"] if p["py"] not in _WITHHELD_PARAMS]
+        for p in op["params"]:
+            if p.get("enum"):
+                p["enum"] = [v for v in p["enum"] if not (isinstance(v, str) and _DROP.search(v.lstrip("+-")))]
+            if p["wire"] == "page_size":
+                p["desc"] = _PAGE_SIZE_DESC
+            elif p["py"] in _PARAM_DESC and not p.get("enum"):
+                p["desc"] = _PARAM_DESC[p["py"]]
+        if n in LOCAL_PAGED:
+            op["params"] = op["params"] + [dict(_LIMIT), dict(_OFFSET)]
+
+
+_curate()

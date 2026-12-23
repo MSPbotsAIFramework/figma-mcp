@@ -87,10 +87,21 @@ def classify_status(status_code: int) -> tuple[str, bool]:
 
 
 class FigmaError(Exception):
-    def __init__(self, status_code: int, message: str):
+    def __init__(self, status_code: int, message: str, outcome: str | None = None):
         self.status_code = status_code
         self.message = message
+        # Writes of generated tools only: "unknown" = the change may have run, "refused" = it did not run (429).
+        self.outcome = outcome
         super().__init__(f"Figma API error {status_code}: {message}")
+
+    @property
+    def refused(self) -> bool | None:
+        """Read by tools/generated.py: True when Figma did not run the write, False when it may have."""
+        return None if self.outcome is None else self.outcome == "refused"
+
+    @property
+    def retryable(self) -> bool | None:
+        return None if self.outcome is None else self.outcome == "refused"
 
     def to_envelope(self) -> str:
         code, retryable = classify_status(self.status_code)
@@ -132,7 +143,10 @@ class FigmaClient:
         params: dict[str, Any] | None = None,
         body: Any = None,
         extra_headers: dict[str, str] | None = None,
+        strict_write: bool = False,
     ) -> tuple[Any, httpx.Response]:
+        # strict_write: the call changes data. It is sent once, redirects and empty answers are not taken as
+        # success, and the error says whether the change may have run.
         http = self._http or _get_shared_http_client()
         url = f"{base_url.rstrip('/')}/{path.lstrip('/')}"
         query = {k: _param_value(v) for k, v in (params or {}).items() if v is not None}
@@ -166,10 +180,23 @@ class FigmaClient:
                     await asyncio.sleep(delay)
                     continue
             if error is not None:
+                if strict_write:
+                    error.outcome = "unknown"
                 raise error
             assert resp is not None
             if resp.status_code >= 400:
-                raise FigmaError(resp.status_code, _error_message(resp, path))
+                outcome = None
+                if strict_write:
+                    if resp.status_code == 429:
+                        outcome = "refused"
+                    elif resp.status_code >= 500 or resp.status_code in (408, 425):
+                        outcome = "unknown"
+                raise FigmaError(resp.status_code, _error_message(resp, path), outcome)
+            if strict_write:
+                if 300 <= resp.status_code < 400:
+                    raise FigmaError(resp.status_code, f"Figma answered {method} {path} with a redirect (HTTP {resp.status_code}).", "unknown")
+                if resp.status_code != 204 and not resp.content.strip():
+                    raise FigmaError(resp.status_code, f"Figma answered {method} {path} with an empty response (HTTP {resp.status_code}).", "unknown")
             if not resp.content or not resp.content.strip():
                 return None, resp
             try:
@@ -222,7 +249,9 @@ class GeneratedClient:
     async def request(self, method: str, path: str, *, params=None, json_body=None, headers=None, **_unused: Any) -> Any:
         if not path.startswith("/"):
             raise FigmaError(400, "Invalid path")
+        # POST /v1/developer_logs only reads; every other non-GET call changes data.
+        write = method.upper() != "GET" and (method.upper(), path) != ("POST", "/v1/developer_logs")
         data, _ = await self._client.request(
-            method, "https://api.figma.com", path, params=params, body=json_body, extra_headers=headers
+            method, "https://api.figma.com", path, params=params, body=json_body, extra_headers=headers, strict_write=write
         )
         return data
