@@ -222,3 +222,18 @@ async def test_list_file_versions_pages_with_before_after(monkeypatch):
     await _call(monkeypatch, rec3, "figma_list_file_versions", {"file_key": "key1", "after": "v1"})
     assert rec3.requests[0].url.params["after"] == "v1"
     assert "before" not in rec3.requests[0].url.params
+
+
+# ---- a 200 that is not JSON -----------------------------------------------------------
+
+
+async def test_non_json_200_on_write_is_unknown_but_read_is_unchanged(monkeypatch):
+    html = lambda r: httpx.Response(200, text="<html>ok</html>", headers={"content-type": "text/html"})
+    rec = Recorder({"POST files/key1/comments": html, "GET me": html})
+    out = await _call(monkeypatch, rec, "figma_create_comment", {"file_key": "key1", "message": "hi"})
+    assert out["error"]["retryable"] is False and "check first" in out["error"]["message"]
+    assert len(rec.calls("comments", "POST")) == 1
+    assert await _client(rec).get(API_BASE, "me") == {"raw_response": "<html>ok</html>"}
+    with pytest.raises(FigmaError) as exc:
+        await _client(rec).request("POST", API_BASE, "files/key1/comments", strict_write=True)
+    assert exc.value.retryable is False

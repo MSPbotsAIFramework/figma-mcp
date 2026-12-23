@@ -111,7 +111,7 @@ class GatewayCredentialsMiddleware:
             request_id_var.reset(rid_token)
 
 
-def create_mcp_server(settings: Settings | None = None) -> FastMCP:
+def create_mcp_server(settings: Settings | None = None, check_grant=None) -> FastMCP:
     """Build the FastMCP server and register every tool."""
     mcp = EnvelopeFastMCP(
         name="figma-mcp",
@@ -128,5 +128,16 @@ def create_mcp_server(settings: Settings | None = None) -> FastMCP:
 
     for module in (identity, files, images, versions, folders, comments):
         module.register(mcp, client_factory)
+
+    from .api_client import GeneratedClient
+    from .tools import generated, generated_page
+
+    def generated_factory():
+        client = client_factory()
+        return None if client is None else GeneratedClient(client)
+
+    generated.register(
+        mcp, generated_factory, check_grant=check_grant, guard=generated_page.guard, shape=generated_page.shape
+    )
 
     return mcp
