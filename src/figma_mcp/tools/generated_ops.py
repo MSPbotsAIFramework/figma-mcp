@@ -319,7 +319,7 @@ OPS = [{'name': 'figma_get_file_full',
  {'name': 'figma_post_team',
   'method': 'POST',
   'path': '/v1/teams',
-  'cls': 'high_risk',
+  'cls': 'write',
   'summary': 'Create a team. Creates a team in the Enterprise plan associated with a private OAuth app. The app uses the authenticated '
              "user's permissions, and that user becomes the team owner. The request is subject to the same team-creation controls and "
              'permissions as team creation in Figma.',
@@ -350,7 +350,7 @@ OPS = [{'name': 'figma_get_file_full',
  {'name': 'figma_post_team_invites',
   'method': 'POST',
   'path': '/v1/teams/{team_id}/invites',
-  'cls': 'high_risk',
+  'cls': 'write',
   'summary': 'Invite users to a team. Invites users to a team with the requested role. This endpoint is available only to private OAuth '
              'apps associated with an Enterprise plan, and the team must belong to that plan. The authenticated user must be allowed to '
              'grant the requested role on the team. Each email address is processed independently. Per-address failures are returned in '
@@ -970,7 +970,7 @@ OPS = [{'name': 'figma_get_file_full',
  {'name': 'figma_post_webhook',
   'method': 'POST',
   'path': '/v2/webhooks',
-  'cls': 'high_risk',
+  'cls': 'write',
   'summary': 'Create a webhook. Create a new webhook which will call the specified endpoint when the event triggers. By default, this '
              'webhook will automatically send a PING event to the endpoint when it is created. If this behavior is not desired, you can '
              'create the webhook and set the status to PAUSED and reactivate it later.',
@@ -1691,14 +1691,14 @@ DROP_PATTERN = (
     r"|(hourly|bill|billing|labor|labour|unit|contract|cost|price)_?rates?(_|$)"
     r"|custom_?(field|attribute|propert)|plugin_?data"
     r"|(^|_)(url|uri)s?(_|$)|urls?$|uris?$|external_?links?|(^|_)links?(_|$)|href|published_?id|report_?access"
-    r"|token|secret|passw|pass_?code|api_?key|access_?key|private_?key|license_?key|credential"
-    r"|request_?body|automation_?params|uri_?params|(^|_)(command|script|trace|logs?)s?(_|$)|connection_?string"
-    r"|e_?mail|phone|mobile|user_?name|(^|_)login(_|$)"
+    r"|token|secret|passw|pwd|pass_?code|api_?key|access_?key|private_?key|license_?key|credential"
+    r"|request_?body|automation_?params|uri_?params|(^|_)(command|script|trace)s?(_|$)|connection_?string"
+    r"|endpoint|payload|e_?mail|phone|mobile|user_?name|(^|_)login(_|$)"
 )
 _DROP = _re.compile(DROP_PATTERN, _re.IGNORECASE)
 
 # Parameters that would return or steer withheld values.
-_WITHHELD_PARAMS = frozenset(("plugin_data",))
+_WITHHELD_PARAMS = frozenset(("plugin_data", "user_email"))
 # Lists the API returns whole: limit/offset are applied here. Value = the key holding the rows, or None to find it.
 LOCAL_PAGED = {
     "figma_get_team_folders": None, "figma_get_folder_folders": None, "figma_get_folder_files": None,
@@ -1754,6 +1754,10 @@ def _curate() -> None:
     for op in OPS:
         if op["name"] in _RESTRICTED and op["cls"] == "read":
             op["cls"] = "restricted_read"
+        op["params"] = [p for p in op["params"] if p["py"] not in _WITHHELD_PARAMS]
+        if op["name"] == "figma_get_developer_logs":
+            op["body"] = dict(op["body"], allow=("cursor", "date_range", "event_source", "limit"),
+                              desc="JSON object with fields: cursor, date_range, event_source, limit. Filters on token, user or IP are not supported.")
         if op["cls"] != "read":
             continue
         n = op["name"]

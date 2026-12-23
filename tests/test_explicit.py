@@ -93,7 +93,7 @@ def test_listed_only_with_the_header(rpc, before):
     opened = tools(rpc("tools/list", headers=OPEN))
     assert plain == before  # without the header: exactly the tools there were before, listed identically
     new = set(opened) - set(plain)
-    assert new == set(_served("read")) and new
+    assert new == {o["name"] for o in OPS} and new
     assert all(opened[n]["_meta"][explicit.MARK] is True for n in new)
     assert {n: opened[n] for n in plain} == plain
     assert set(tools(rpc("tools/list"))) == set(plain)
@@ -114,14 +114,16 @@ def test_a_new_tool_runs_with_the_header(rpc):
 
 
 @pytest.mark.parametrize("cls", ["write", "high_risk", "restricted_read"])
-def test_the_header_does_not_open_writes_or_restricted_reads(rpc, cls):
+def test_every_class_is_hidden_without_the_header_and_listed_with_it(rpc, cls):
     names = _served(cls)
-    if not names:
-        pytest.skip(f"no {cls} operations in this vendor")
-    assert not set(names) & set(tools(rpc("tools/list", headers=OPEN)))
+    assert names
+    assert not set(names) & set(tools(rpc("tools/list")))
+    assert set(names) <= set(tools(rpc("tools/list", headers=OPEN)))
     for name in names:
-        assert rpc("tools/call", {"name": name, "arguments": {}}, OPEN)["isError"]
+        refused = rpc("tools/call", {"name": name, "arguments": {}})
+        assert refused["isError"] and "Unknown tool" in refused["content"][0]["text"]
     assert not rpc.sent
+
 
 def test_production_entry_passes_the_gate(monkeypatch):
     seen = {}

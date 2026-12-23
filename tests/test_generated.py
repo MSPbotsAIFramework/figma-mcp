@@ -111,7 +111,7 @@ def _val(p):
 
 def _body(op):
     k = op["body"]["kind"]
-    return "<x/>" if k == "text" else {"k": "v"}
+    return "<x/>" if k == "text" else {(op["body"].get("allow") or ("k",))[0]: "v"}
 
 
 def _args(op):
@@ -245,9 +245,9 @@ async def test_error_envelope(name):
         write = op["cls"] in ("write", "high_risk")
         assert data["error"]["retryable"] is (status == 429 or (status == 500 and not write))
         if write and status == 429:
-            assert "Not executed" in data["error"]["message"]
+            assert "Not carried out" in data["error"]["message"]
         if write and status == 500:
-            assert "may have been made" in data["error"]["message"]
+            assert "may already have been carried out" in data["error"]["message"]
 
 
 @pytest.mark.asyncio

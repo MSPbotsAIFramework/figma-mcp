@@ -50,29 +50,31 @@ def rpc(monkeypatch):
 
 def test_class_counts():
     counts = {c: len([o for o in OPS if o["cls"] == c]) for c in ("read", "restricted_read", "write", "high_risk")}
-    assert counts == {"read": 29, "restricted_read": 11, "write": 6, "high_risk": 9}
+    assert counts == {"read": 29, "restricted_read": 11, "write": 9, "high_risk": 6}
 
 
-def test_only_plain_reads_are_registered_and_default_off(rpc):
+def test_every_class_is_registered_and_default_off(rpc):
     plain = {t["name"] for t in rpc("tools/list")["tools"]}
     opened = {t["name"]: t for t in rpc("tools/list", headers=OPEN)["tools"]}
-    new = {o["name"] for o in READS}
-    assert set(opened) - plain == new
+    new = {o["name"] for o in OPS}
+    assert set(opened) - plain == new and not new & plain
     assert all(opened[n]["_meta"][explicit.MARK] is True for n in new)
     assert all("[not yet tested with a live account]" in opened[n]["description"] for n in new)
-    assert not any(n.startswith("figma_") and n in opened for n in BY if BY[n]["cls"] != "read")
+    for n in new:
+        hint = opened[n]["annotations"]
+        assert hint["readOnlyHint"] is (BY[n]["cls"] in ("read", "restricted_read"))
+        assert hint.get("destructiveHint") is (True if BY[n]["method"] == "DELETE" else hint.get("destructiveHint"))
     refused = rpc("tools/call", {"name": sorted(new)[0], "arguments": {"file_key": "k"}})
     assert refused["isError"] and "Unknown tool" in refused["content"][0]["text"] and not rpc.sent
 
 
 @pytest.mark.parametrize("name", ["figma_get_me_profile", "figma_get_webhooks", "figma_get_activity_logs", "figma_get_comments",
                                   "figma_post_comment", "figma_delete_webhook", "figma_post_variables"])
-def test_other_classes_look_nonexistent(rpc, name):
-    for headers in (None, OPEN):
-        got = rpc("tools/call", {"name": name, "arguments": {}}, headers)
-        ghost = rpc("tools/call", {"name": "figma_no_such_tool", "arguments": {}}, headers)
-        assert got["isError"]
-        assert got["content"][0]["text"].replace(name, "X") == ghost["content"][0]["text"].replace("figma_no_such_tool", "X")
+def test_every_class_looks_nonexistent_without_the_header(rpc, name):
+    got = rpc("tools/call", {"name": name, "arguments": {}})
+    ghost = rpc("tools/call", {"name": "figma_no_such_tool", "arguments": {}})
+    assert got["isError"]
+    assert got["content"][0]["text"].replace(name, "X") == ghost["content"][0]["text"].replace("figma_no_such_tool", "X")
     assert not rpc.sent
 
 
@@ -95,7 +97,7 @@ def test_descriptions_are_clean():
 
 
 @pytest.mark.parametrize("key", ["thumbnailUrl", "thumbnail_url", "img-url", "Image URL", "userEmail", "email_address", "api-key",
-                                 "apiKey", "plugin_data", "pluginData", "hourlyRate", "unit_cost", "customFields", "external_link",
+                                 "apiKey", "endpoint", "plugin_data", "pluginData", "hourlyRate", "unit_cost", "customFields", "external_link",
                                  "linkAccess", "published_id", "passcode", "authToken", "phoneNumber", "user_name", "script", "trace"])
 def test_withheld_keys_are_dropped_in_every_spelling(key):
     out = json.loads(G.render({"a": [{key: "x", "keep": 1, "nested": {key: "y", "id": "2"}}]}))
@@ -201,9 +203,9 @@ async def test_write_is_sent_once_and_outcome_is_clear(monkeypatch, name, args, 
     err = (await _run(monkeypatch, name, args, responder))["error"]
     assert len(sent) == 1
     if unknown:
-        assert "may have been made" in err["message"] and err["retryable"] is False
+        assert "may already have been carried out" in err["message"] and err["retryable"] is False
     else:
-        assert "Not executed" in err["message"] and err["retryable"] is True and err["code"] == "rate_limited"
+        assert "Not carried out" in err["message"] and err["retryable"] is True and err["code"] == "rate_limited"
 
 
 @pytest.mark.asyncio
@@ -213,14 +215,14 @@ async def test_write_timeout_is_unknown(monkeypatch, name, args):
         raise httpx.ReadTimeout("t", request=request)
 
     err = (await _run(monkeypatch, name, args, responder))["error"]
-    assert "may have been made" in err["message"] and err["retryable"] is False
+    assert "may already have been carried out" in err["message"] and err["retryable"] is False
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("name,args", WRITES)
 async def test_write_4xx_gives_the_real_reason(monkeypatch, name, args):
     err = (await _run(monkeypatch, name, args, lambda r: httpx.Response(403, json={"message": "Invalid scope for this token"}, request=r)))["error"]
-    assert "Invalid scope for this token" in err["message"] and "may have been made" not in err["message"] and err["retryable"] is False
+    assert "Invalid scope for this token" in err["message"] and "may already have been carried out" not in err["message"] and err["retryable"] is False
 
 
 @pytest.mark.asyncio
@@ -240,7 +242,7 @@ async def test_read_still_retries_429(monkeypatch):
         return httpx.Response(429, headers={"Retry-After": "0"}, json={"err": "x"}, request=request)
 
     err = (await _run(monkeypatch, "figma_get_team", {"team_id": "t"}, responder))["error"]
-    assert len(calls) == 3 and err["retryable"] is True and "Not executed" not in err["message"]
+    assert len(calls) == 3 and err["retryable"] is True and "Not carried out" not in err["message"]
 
 
 @pytest.mark.asyncio
@@ -257,3 +259,59 @@ def test_figma_error_flags():
     assert FigmaError(429, "m", "refused").refused is True
     assert FigmaError(500, "m", "unknown").retryable is False
     assert FigmaError(404, "m").refused is None
+
+
+def test_changes_say_what_they_do_and_are_annotated(rpc):
+    opened = {t["name"]: t for t in rpc("tools/list", headers=OPEN)["tools"]}
+    for o in OPS:
+        if o["cls"] in ("write", "high_risk", "restricted_read"):
+            assert o["name"] in __import__("figma_mcp.tools.generated_notes", fromlist=["x"]).EFFECTS, o["name"]
+    assert "cannot be recovered" in opened["figma_delete_file_comment"]["description"]
+    assert opened["figma_delete_file_comment"]["annotations"]["destructiveHint"] is True
+    assert opened["figma_post_comment"]["annotations"]["destructiveHint"] is False
+    assert opened["figma_post_webhook"]["annotations"]["destructiveHint"] is False
+    assert opened["figma_post_variables"]["annotations"]["destructiveHint"] is True
+    assert all("confirm" not in t["inputSchema"].get("properties", {}) for t in opened.values() if t["name"] in BY)
+
+
+def test_secret_variable_values_are_hidden():
+    out = json.loads(G.render({"variables": [
+        {"name": "prod/api_key", "valuesByMode": {"1:0": "sk-LEAK"}},
+        {"name": "github_token", "valuesByMode": {"1:0": "ghp_LEAK"}},
+        {"name": "brand/primary", "valuesByMode": {"1:0": "#fff"}}]}))
+    assert "LEAK" not in json.dumps(out)
+    assert out["variables"][2]["valuesByMode"] == {"1:0": "#fff"}
+
+
+def test_filters_on_withheld_fields_are_not_offered():
+    ops = {o["name"]: o for o in OPS}
+    assert "user_email" not in [p["py"] for p in ops["figma_get_ai_usage_daily"]["params"]]
+    assert set(ops["figma_get_developer_logs"]["body"]["allow"]) == {"cursor", "date_range", "event_source", "limit"}
+
+
+def test_webhook_payload_withheld_and_version_hint():
+    assert json.loads(G.render({"requests": [{"payload": {"a": 1}, "sent_at": "t"}]})) == {"requests": [{"sent_at": "t"}]}
+    assert "page_size" in G._more_hint(frozenset(("page_size", "after")))
+
+
+@pytest.mark.parametrize("k", ["name", "fullName", "title", "variableName", "key", "label"])
+@pytest.mark.parametrize("secret", ["api_key", "pwd", "ssh key", "clientSecret"])
+def test_secret_variable_under_any_name_key(k, secret):
+    out = json.dumps(G.render({"v": {"x": {k: secret, "valuesByMode": {"1:0": "LEAKVALUE"}}}}))
+    assert "LEAKVALUE" not in out
+
+
+def test_log_lists_are_returned():
+    out = json.loads(G.render({"meta": {"activity_logs": [{"action": "a"}], "logs": [{"path": "/x"}]}}))
+    assert out["meta"]["activity_logs"] and out["meta"]["logs"]
+
+
+def test_log_strings_withheld_but_rows_kept():
+    out = json.dumps(json.loads(G.render({"meta": {"activity_logs": [{"id": "1", "log": "LOGSTR", "logs": "X", "audit_log": "Y", "log_lines": ["L"]}]}})))
+    assert '"id":"1"' in out.replace(" ", "")
+    for bad in ("LOGSTR", '"X"', '"Y"', '"L"'):
+        assert bad not in out
+
+
+def test_version_hint_names_paging_params():
+    assert "page_size" in G._more_hint(frozenset(("page_size", "before")))

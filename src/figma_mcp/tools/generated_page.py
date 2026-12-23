@@ -105,7 +105,7 @@ def shape(op, kw, data):
     if op["name"] in LOCAL_PAGED:
         data, next_offset = _slice(op, kw, data)
     cursor = _raw_cursor(data)
-    text = render(data)
+    text = render(data, frozenset(p["py"] for p in op["params"]))
     try:
         body = json.loads(text)
     except ValueError:
@@ -133,5 +133,5 @@ def shape(op, kw, data):
         else:
             hints.append("The answer was cut. Narrow it with the filters this tool offers (dates, group_by, ids).")
     if not hints:
-        return render(data) if not isinstance(body, dict) else json.dumps(body, ensure_ascii=False, separators=(",", ":"))
+        return render(data, frozenset(p["py"] for p in op["params"])) if not isinstance(body, dict) else json.dumps(body, ensure_ascii=False, separators=(",", ":"))
     return json.dumps({"next_page": " ".join(hints), "result": body}, ensure_ascii=False, separators=(",", ":"))
